@@ -287,8 +287,6 @@ impl Wagon {
 /// The tour of a car while we are looking.
 #[derive(Clone, Default)]
 struct Trip {
-    stops: Vec<u32>,
-    /// What is known of each of them.
     calls: Vec<Call>,
     /// The way from the last one to the end.
     home: Leg,
@@ -300,6 +298,9 @@ struct Trip {
 /// A stop on a trip.
 #[derive(Clone, Copy)]
 struct Call {
+    /// Which stop.
+    stop: u32,
+    /// Its row and column in the table.
     at: usize,
     /// The way there from the one before.
     leg: Leg,
@@ -552,7 +553,7 @@ impl Work<'_> {
             return;
         }
         let tries = if tries == 0 {
-            20_000 + 100 * count
+            20_000 + 200 * count
         } else {
             tries as usize
         };
@@ -573,11 +574,11 @@ impl Work<'_> {
             let used = self.best.trips.iter().enumerate();
             let Some((car, _)) = used
                 .filter(|(car, trip)| {
-                    !trip.stops.is_empty() && !tried.get(*car).is_some_and(|t| *t)
+                    !trip.calls.is_empty() && !tried.get(*car).is_some_and(|t| *t)
                 })
                 .map(|(car, trip)| {
                     let price = self.wagons.get(car).map_or(0.0, |w| w.price);
-                    (car, price / (1.0 + trip.stops.len() as f64))
+                    (car, price / (1.0 + trip.calls.len() as f64))
                 })
                 .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
             else {
@@ -585,7 +586,7 @@ impl Work<'_> {
             };
             self.now = self.best.clone();
             for (parked, trip) in self.parked.iter_mut().zip(&self.now.trips) {
-                *parked = trip.stops.is_empty();
+                *parked = trip.calls.is_empty();
             }
             if let Some(parked) = self.parked.get_mut(car) {
                 *parked = true;
@@ -614,7 +615,7 @@ impl Work<'_> {
             .now
             .trips
             .iter()
-            .filter(|t| !t.stops.is_empty())
+            .filter(|t| !t.calls.is_empty())
             .count();
         let ways = self.goals.len() + used;
         let prices: f64 = self
@@ -622,7 +623,7 @@ impl Work<'_> {
             .trips
             .iter()
             .zip(&self.wagons)
-            .filter(|(trip, _)| !trip.stops.is_empty())
+            .filter(|(trip, _)| !trip.calls.is_empty())
             .map(|(_, wagon)| wagon.price)
             .sum();
         // What going from one stop to the next costs, more or less.
@@ -703,7 +704,7 @@ impl Work<'_> {
             .now
             .trips
             .iter()
-            .filter(|t| !t.stops.is_empty())
+            .filter(|t| !t.calls.is_empty())
             .count();
         let served = self.goals.len() - self.now.left.len();
         if used == 0 || served == 0 {
@@ -738,8 +739,8 @@ impl Work<'_> {
             return;
         };
         before.trips.push((car, trip.clone()));
-        let all = trip.stops.len();
-        let place = trip.stops.iter().position(|s| *s == stop).unwrap_or(0);
+        let all = trip.calls.len();
+        let place = trip.calls.iter().position(|c| c.stop == stop).unwrap_or(0);
         let most = longest.min(all as f64);
         let long = ((1.0 + self.random.part() * most) as usize).clamp(1, all);
         // What is left in.
@@ -758,12 +759,12 @@ impl Work<'_> {
         let hole = from + self.random.below(long + 1);
         let mut at = 0;
         let (who, left) = (&mut self.now.who, &mut self.now.left);
-        trip.stops.retain(|s| {
+        trip.calls.retain(|call| {
             let out = (from..from + whole).contains(&at) && !(hole..hole + kept).contains(&at);
             at += 1;
             if out {
-                left.push(*s);
-                if let Some(who) = who.get_mut(*s as usize) {
+                left.push(call.stop);
+                if let Some(who) = who.get_mut(call.stop as usize) {
                     *who = NOBODY;
                 }
             }
@@ -775,13 +776,12 @@ impl Work<'_> {
     /// Takes all stops out of a tour.
     fn empty(&mut self, car: usize) {
         if let Some(trip) = self.now.trips.get_mut(car) {
-            let stops = std::mem::take(&mut trip.stops);
-            for stop in &stops {
-                if let Some(who) = self.now.who.get_mut(*stop as usize) {
+            for call in trip.calls.drain(..) {
+                if let Some(who) = self.now.who.get_mut(call.stop as usize) {
                     *who = NOBODY;
                 }
+                self.now.left.push(call.stop);
             }
-            self.now.left.extend(stops);
         }
         self.refresh(car);
         self.add_up();
@@ -803,7 +803,15 @@ impl Work<'_> {
                 if !before.trips.iter().any(|(c, _)| *c == spot.car) {
                     before.trips.push((spot.car, trip.clone()));
                 }
-                trip.stops.insert(spot.place.min(trip.stops.len()), *stop);
+                // The rest of it is computed below.
+                let call = Call {
+                    stop: *stop,
+                    at: self.goals.get(*stop as usize).map_or(0, |g| g.at),
+                    leg: HERE,
+                    free: 0,
+                    latest: 0,
+                };
+                trip.calls.insert(spot.place.min(trip.calls.len()), call);
             }
             if let Some(who) = self.now.who.get_mut(*stop as usize) {
                 *who = spot.car as u32;
@@ -850,7 +858,7 @@ impl Work<'_> {
         let mut seen = std::mem::take(&mut self.seen);
         seen.iter_mut().for_each(|s| *s = false);
         for car in 0..self.wagons.len() {
-            let empty = self.now.trips.get(car).is_none_or(|t| t.stops.is_empty());
+            let empty = self.now.trips.get(car).is_none_or(|t| t.calls.is_empty());
             if self.parked.get(car).is_some_and(|p| *p) || !self.may(stop as usize, car) {
                 continue;
             }
@@ -876,18 +884,19 @@ impl Work<'_> {
             return;
         };
         let full = |((has, more), room): ((&u64, &u64), &u64)| has + more > *room;
-        if trip.stops.len() >= wagon.stops
+        if trip.calls.len() >= wagon.stops
             || trip.load.iter().zip(&goal.load).zip(&wagon.room).any(full)
         {
             return;
         }
-        let empty = trip.stops.is_empty();
+        let empty = trip.calls.is_empty();
         let price = if empty { wagon.price } else { 0.0 };
         let closing = goal.open.last().map_or(i64::MAX, |w| w.1);
         let onward = self.table.row(goal.at);
         let hither = self.back.row(goal.at);
         let (mut from, mut free) = (wagon.start.unwrap_or(NOWHERE), wagon.from);
         let last = Call {
+            stop: NOBODY,
             at: wagon.end.unwrap_or(NOWHERE),
             leg: trip.home,
             free: 0,
@@ -933,12 +942,11 @@ impl Work<'_> {
             return;
         };
         let goals = &self.goals;
-        trip.calls.clear();
         trip.home = HERE;
         trip.load = [0; KINDS];
         trip.metres = 0;
         trip.cost = 0.0;
-        if trip.stops.is_empty() {
+        if trip.calls.is_empty() {
             return;
         }
         let (mut from, mut time) = (wagon.start, wagon.from);
@@ -947,19 +955,17 @@ impl Work<'_> {
             metres += u64::from(leg.metres);
             cost += wagon.cost(leg);
         };
-        for goal in trip.stops.iter().filter_map(|s| goals.get(*s as usize)) {
+        for call in &mut trip.calls {
+            let Some(goal) = goals.get(call.stop as usize) else {
+                continue;
+            };
             let leg = way(self.table, from, Some(goal.at)).unwrap_or(HERE);
             add(leg);
             time += i64::from(leg.seconds);
             // It was checked before that there is such a time.
             time = goal.first(time).unwrap_or(time);
             time += goal.stay;
-            trip.calls.push(Call {
-                at: goal.at,
-                leg,
-                free: time,
-                latest: 0,
-            });
+            (call.leg, call.free) = (leg, time);
             from = Some(goal.at);
             for (sum, load) in trip.load.iter_mut().zip(&goal.load) {
                 *sum += load;
@@ -983,8 +989,8 @@ impl Work<'_> {
     fn undo(&mut self, before: &mut Undo) {
         let now = &mut self.now;
         for (car, was) in before.trips.drain(..) {
-            for stop in &was.stops {
-                if let Some(who) = now.who.get_mut(*stop as usize) {
+            for call in &was.calls {
+                if let Some(who) = now.who.get_mut(call.stop as usize) {
                     *who = car as u32;
                 }
             }
@@ -1018,7 +1024,7 @@ impl Work<'_> {
         left.sort_unstable_by_key(|l| l.stop);
         let used = self.best.trips.iter().zip(&self.wagons).enumerate();
         let tours: Vec<Tour> = used
-            .filter(|(_, (trip, _))| !trip.stops.is_empty())
+            .filter(|(_, (trip, _))| !trip.calls.is_empty())
             .map(|(car, (trip, wagon))| self.tour(car, trip, wagon))
             .collect();
         Plan {
@@ -1040,8 +1046,8 @@ impl Work<'_> {
         let clock = |time: i64| u32::try_from(time).unwrap_or(u32::MAX);
         let (mut from, mut time) = (wagon.start, leave);
         let mut seconds = u64::from(home.seconds);
-        let mut visits = Vec::with_capacity(trip.stops.len());
-        for stop in &trip.stops {
+        let mut visits = Vec::with_capacity(trip.calls.len());
+        for Call { stop, .. } in &trip.calls {
             let Some(goal) = self.goal(*stop) else {
                 continue;
             };
@@ -1109,8 +1115,8 @@ fn way(table: &Table, from: Option<usize>, to: Option<usize>) -> Option<Leg> {
 /// Computes when work must begin at each stop at the latest, so that all is done at `done`.
 fn latest(goals: &[Goal], trip: &mut Trip, done: i64) {
     let mut time = done - i64::from(trip.home.seconds);
-    for (stop, call) in trip.stops.iter().zip(&mut trip.calls).rev() {
-        if let Some(goal) = goals.get(*stop as usize) {
+    for call in trip.calls.iter_mut().rev() {
+        if let Some(goal) = goals.get(call.stop as usize) {
             time -= goal.stay;
             time = goal.last(time).unwrap_or(time);
             call.latest = time;
