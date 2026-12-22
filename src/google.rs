@@ -6,15 +6,16 @@ use serde_json::{Value, json};
 use crate::error::Error;
 use crate::money::money;
 use crate::online::{
-    Address, Answer, By, Fit, Hint, Leave, Page, Pairs, Parts, Place, Provider, Route, Said,
-    Search, Toll, Typed, Way, Why,
+    Address, Answer, By, Closed, Fit, Hint, Leave, Page, Pairs, Parts, Place, Provider, Route,
+    Said, Search, Toll, Typed, Way, Why,
 };
 use crate::point::{Area, Point};
 use crate::polyline::from_polyline;
 use crate::table::{Leg, Table};
 use crate::wire::{
-    AGENT, along, around, country, degree, each, escape, find, form, joined, json as read, lacking,
-    leg, list, number, pairs, request, sort, text, token, unclear, way, within_country, words,
+    AGENT, all, along, around, country, degree, each, escape, find, form, joined, json as read,
+    lacking, leg, list, number, pairs, request, sort, text, token, unclear, way, within_country,
+    words,
 };
 
 /// How many stops one request can have: 25 between the first and the last.
@@ -131,10 +132,12 @@ impl Provider for Google {
 
     fn located(&self, ask: &Address, answer: &Response<Vec<u8>>) -> Answer<Vec<Place>> {
         open(answer).and_then(|value| {
-            all(list(&value, "results"), address).map(|mut places| {
-                within_country(&mut places, &ask.country);
-                places
-            })
+            some(&value, "results")
+                .and_then(|found| all(found, address))
+                .map(|mut places| {
+                    within_country(&mut places, &ask.country);
+                    places
+                })
         })
     }
 
@@ -153,12 +156,9 @@ impl Provider for Google {
     fn described(&self, asked: Point, answer: &Response<Vec<u8>>) -> Answer<Option<Place>> {
         open(answer).and_then(|value| {
             // The most exact comes first; those behind it are the street, the town, the country.
-            let first = list(&value, "results")
-                .iter()
-                .take(1)
-                .cloned()
-                .collect::<Vec<_>>();
-            all(&first, address).map(|places| {
+            let found = some(&value, "results");
+            let first = found.map(|found| found.get(..1).unwrap_or(found));
+            first.and_then(|first| all(first, address)).map(|places| {
                 places.into_iter().next().map(|mut place| {
                     place.metres = Some(asked.metres_to(place.point));
                     place
@@ -240,14 +240,16 @@ impl Provider for Google {
 
     fn searched(&self, ask: &Search, answer: &Response<Vec<u8>>) -> Answer<Page> {
         open(answer).and_then(|value| {
-            all(list(&value, "places"), found).map(|mut places| {
-                within_country(&mut places, &ask.country);
-                sort(&mut places, ask.near, ask.within);
-                Page {
-                    places,
-                    next: text(&value, "nextPageToken"),
-                }
-            })
+            some(&value, "places")
+                .and_then(|places| all(places, found))
+                .map(|mut places| {
+                    within_country(&mut places, &ask.country);
+                    sort(&mut places, ask.near, ask.within);
+                    Page {
+                        places,
+                        next: text(&value, "nextPageToken"),
+                    }
+                })
         })
     }
 
@@ -276,7 +278,7 @@ impl Provider for Google {
     }
 
     fn suggested(&self, _: &Typed, answer: &Response<Vec<u8>>) -> Answer<Vec<Hint>> {
-        open(answer).map(|value| {
+        open(answer).and_then(|value| {
             let hint = |one: &Value| {
                 let one = find(one, "placePrediction")?;
                 let mut name = text(one, "structuredFormat/mainText/text");
@@ -290,10 +292,7 @@ impl Provider for Google {
                     point: None,
                 })
             };
-            list(&value, "suggestions")
-                .iter()
-                .filter_map(hint)
-                .collect()
+            some(&value, "suggestions").map(|found| found.iter().filter_map(hint).collect())
         })
     }
 
@@ -364,9 +363,11 @@ impl Provider for Google {
         each(answers, parts.len(), |at, answer| {
             let legs = parts.get(at).map_or(0, |p| p.len().saturating_sub(1));
             open(answer).and_then(|value| {
-                let routes = list(&value, "routes").iter();
-                let routes: Option<Vec<Route>> = routes.map(|r| route(r, ask, legs)).collect();
-                routes.map_or_else(|| lacking("routes"), Answer::Done)
+                some(&value, "routes").and_then(|routes| {
+                    let routes = routes.iter().map(|r| route(r, ask, legs));
+                    let routes: Option<Vec<Route>> = routes.collect();
+                    routes.map_or_else(|| lacking("routes"), Answer::Done)
+                })
             })
         })
         .map(joined)
@@ -517,9 +518,13 @@ fn json_of(answer: &Response<Vec<u8>>) -> Answer<Value> {
     }
 }
 
-fn all(found: &[Value], read: impl Fn(&Value) -> Option<Place>) -> Answer<Vec<Place>> {
-    let places: Option<Vec<Place>> = found.iter().map(read).collect();
-    places.map_or_else(|| lacking("location"), Answer::Done)
+/// What is in a list. If there is nothing Google sends `{}`; anything else without the list is no answer of Google.
+fn some<'a>(value: &'a Value, name: &str) -> Answer<&'a [Value]> {
+    match (find(value, name), value.as_object()) {
+        (Some(Value::Array(found)), _) => Answer::Done(found),
+        (None, Some(fields)) if fields.keys().all(|k| k == "nextPageToken") => Answer::Done(&[]),
+        _ => lacking(name),
+    }
 }
 
 /// A result of the geocoder.
@@ -579,7 +584,11 @@ fn found(one: &Value) -> Option<Place> {
             first
         },
         phone: text(one, PHONE),
-        closed: text(one, "businessStatus") == "CLOSED_PERMANENTLY",
+        closed: match text(one, "businessStatus").as_str() {
+            "CLOSED_PERMANENTLY" => Closed::ForGood,
+            "CLOSED_TEMPORARILY" => Closed::ForNow,
+            _ => Closed::No,
+        },
         ..Place::default()
     })
 }

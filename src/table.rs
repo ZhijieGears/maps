@@ -3,8 +3,8 @@
 use crate::error::Error;
 use crate::point::Point;
 
-/// How many pairs a table may have: 32 MB.
-pub(crate) const PAIRS: usize = 4_000_000;
+/// How many pairs a table may have: 50 MB. Enough for 2000 stops and 500 cars that all start elsewhere.
+pub(crate) const PAIRS: usize = 6_250_000;
 
 /// A way from one point to another, without the points in between.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -46,7 +46,7 @@ pub struct Table {
 impl Table {
     /// From what you know: `leg(row, column)` is asked for each pair; `None` is no way.
     ///
-    /// `TooLarge("table")` for more than 4,000,000 pairs, `BadField("leg")` for one longer than 80,000 km or a year.
+    /// `TooLarge("table")` for more than 6,250,000 pairs, `BadField("leg")` for one longer than 80,000 km or a year.
     pub fn new(
         rows: usize,
         columns: usize,

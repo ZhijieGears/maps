@@ -250,6 +250,8 @@ fn errors_say_what() {
         (Error::NotOffered("by"), "not_offered", "not_offered: by"),
         (Error::BadKey("key"), "bad_key", "bad_key: key"),
         (Error::BadField("at"), "bad_field", "bad_field: at"),
+        (Error::BadStop(3, "at"), "bad_stop", "bad_stop 3: at"),
+        (Error::BadCar(0, "end"), "bad_car", "bad_car 0: end"),
         (Error::Damaged, "damaged", "damaged"),
         (Error::TooLarge("table"), "too_large", "too_large: table"),
     ] {

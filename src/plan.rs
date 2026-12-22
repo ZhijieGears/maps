@@ -12,8 +12,6 @@ const CARS: usize = 500;
 const KINDS: usize = 4;
 /// How many windows a stop may have.
 const WINDOWS: usize = 20;
-/// The latest time and the longest stay: some thirty years.
-const LATEST: u32 = 1_000_000_000;
 /// Of how many neighbours we know who they are.
 const NEAR: usize = 200;
 
@@ -37,8 +35,8 @@ pub struct Stop {
     pub open: Vec<Window>,
     /// How much of each kind of load it takes from the car (or gives to it: one of the two for the whole plan). At most 4 kinds, such as grams and litres.
     pub load: Vec<u32>,
-    /// Which cars may go there, by their place in the list. Empty is all.
-    pub cars: Vec<usize>,
+    /// Which cars may go there, by their place in the list. `None` is all; an empty list is none.
+    pub cars: Option<Vec<usize>>,
     /// How much it matters, if not all can be served: two of 1 are as much as one of 2. 1 by default.
     pub weight: u32,
 }
@@ -50,7 +48,7 @@ impl Default for Stop {
             stay: 0,
             open: Vec::new(),
             load: Vec::new(),
-            cars: Vec::new(),
+            cars: None,
             weight: 1,
         }
     }
@@ -86,7 +84,7 @@ impl Default for Car {
             end: None,
             hours: Window {
                 from: 0,
-                to: LATEST,
+                to: u32::MAX,
             },
             room: Vec::new(),
             stops: usize::MAX,
@@ -121,7 +119,7 @@ pub struct Tour {
     /// When it is at its end; without an end, when it is done at the last stop.
     pub done: u32,
     /// How far it goes.
-    pub metres: u32,
+    pub metres: u64,
     /// How many seconds it is on the road.
     pub seconds: u32,
 }
@@ -153,7 +151,7 @@ pub struct Left {
 pub enum Unserved {
     /// None of the cars may go there.
     Cars,
-    /// There is no way there, or none back.
+    /// There is no way there from where the cars start, or none from there to where they end.
     NoWay,
     /// Even an empty car has not enough room, or may make no stop.
     Room,
@@ -169,7 +167,7 @@ pub enum Unserved {
 ///
 /// `tries` is how long to look: 0 for a number that suits the size. The same input gives the same plan.
 ///
-/// `BadField` for what cannot be so, `TooLarge` for more than 2000 stops or 500 cars.
+/// `BadStop` and `BadCar` for what cannot be so, `TooLarge` for more than 2000 stops or 500 cars.
 pub fn plan(table: &Table, stops: &[Stop], cars: &[Car], tries: u32) -> Result<Plan, Error> {
     check(table, stops, cars)?;
     let mut work = Work::new(table, stops, cars);
@@ -188,41 +186,34 @@ fn check(table: &Table, stops: &[Stop], cars: &[Car]) -> Result<(), Error> {
         return Err(Error::BadField("table"));
     }
     let known = |at: &usize| *at < table.rows();
-    for stop in stops {
-        if !known(&stop.at) {
-            return Err(Error::BadField("at"));
-        }
-        if stop.stay > LATEST {
-            return Err(Error::BadField("stay"));
-        }
-        if stop.load.len() > KINDS {
-            return Err(Error::BadField("load"));
-        }
-        if stop.weight == 0 || stop.weight > 1_000_000 {
-            return Err(Error::BadField("weight"));
-        }
-        if stop.cars.iter().any(|car| *car >= cars.len()) {
-            return Err(Error::BadField("cars"));
-        }
-        if stop.open.len() > WINDOWS || stop.open.iter().any(|w| w.from > w.to || w.to > LATEST) {
-            return Err(Error::BadField("open"));
+    for (which, stop) in stops.iter().enumerate() {
+        let open = |w: &Window| w.from <= w.to;
+        let checks = [
+            (known(&stop.at), "at"),
+            (stop.load.len() <= KINDS, "load"),
+            ((1..=1_000_000).contains(&stop.weight), "weight"),
+            (
+                stop.cars.iter().flatten().all(|car| *car < cars.len()),
+                "cars",
+            ),
+            (
+                stop.open.len() <= WINDOWS && stop.open.iter().all(open),
+                "open",
+            ),
+        ];
+        if let Some((_, field)) = checks.iter().find(|(fine, _)| !fine) {
+            return Err(Error::BadStop(which, field));
         }
     }
-    for car in cars {
-        if !car.start.iter().all(known) {
-            return Err(Error::BadField("start"));
-        }
-        if !car.end.iter().all(known) {
-            return Err(Error::BadField("end"));
-        }
-        if car.hours.from > car.hours.to || car.hours.to > LATEST {
-            return Err(Error::BadField("hours"));
-        }
-        if car.room.len() > KINDS {
-            return Err(Error::BadField("room"));
-        }
-        if car.price.max(car.per_km).max(car.per_hour) > LATEST {
-            return Err(Error::BadField("price"));
+    for (which, car) in cars.iter().enumerate() {
+        let checks = [
+            (car.start.iter().all(known), "start"),
+            (car.end.iter().all(known), "end"),
+            (car.hours.from <= car.hours.to, "hours"),
+            (car.room.len() <= KINDS, "room"),
+        ];
+        if let Some((_, field)) = checks.iter().find(|(fine, _)| !fine) {
+            return Err(Error::BadCar(which, field));
         }
     }
     Ok(())
@@ -328,6 +319,8 @@ struct Work<'a> {
     near: Vec<Vec<u32>>,
     /// Cars that must not be used for now.
     parked: Vec<bool>,
+    /// Which part of its price a car of each kind costs when we look where to put a stop: 1 but while tours are made anew.
+    share: Vec<f64>,
     now: State,
     best: State,
     random: Random,
@@ -359,11 +352,11 @@ struct Spot {
 impl<'a> Work<'a> {
     fn new(table: &'a Table, stops: &[Stop], cars: &[Car]) -> Self {
         let mut goals: Vec<Goal> = stops.iter().map(goal).collect();
-        let allowed = if stops.iter().any(|s| !s.cars.is_empty()) {
+        let allowed = if stops.iter().any(|s| s.cars.is_some()) {
             let mut allowed = Vec::with_capacity(stops.len() * cars.len());
             for stop in stops {
                 allowed.extend(
-                    (0..cars.len()).map(|c| stop.cars.is_empty() || stop.cars.contains(&c)),
+                    (0..cars.len()).map(|c| stop.cars.as_ref().is_none_or(|all| all.contains(&c))),
                 );
             }
             allowed
@@ -406,6 +399,7 @@ impl<'a> Work<'a> {
             parked: vec![false; wagons.len()],
             wagons,
             seen: vec![false; kinds.len()],
+            share: vec![1.0; kinds.len()],
             timed: goals.iter().any(|g| !g.open.is_empty()),
             weighed: goals
                 .windows(2)
@@ -644,8 +638,12 @@ impl Work<'_> {
             before.trips.clear();
             before.left.clone_from(&self.now.left);
             (before.missing, before.cost) = (self.now.missing, self.now.cost);
-            self.take_out(&mut before);
-            self.put_back_noting(&mut before);
+            if self.share.len() > 1 && self.random.below(ANEW) == 0 {
+                self.anew(&mut before);
+            } else {
+                self.take_out(&mut before);
+                self.put_back_noting(&mut before);
+            }
             let (now, was) = (&self.now, &before);
             let better = now.missing < was.missing
                 || (now.missing == was.missing
@@ -675,6 +673,9 @@ impl Work<'_> {
 /// How hot it is at the beginning and in the end, against the cost of one way.
 const HOT: f64 = 5.0;
 const COLD: f64 = 0.05;
+
+/// If cars differ: one of how many times whole tours are made anew.
+const ANEW: usize = 10;
 
 /// How things were.
 #[derive(Default)]
@@ -731,6 +732,34 @@ impl Work<'_> {
         if let Some(place) = self.near.get_mut(seed) {
             *place = near;
         }
+    }
+
+    /// Makes some neighbouring tours anew, with cars that seem cheaper than they are, each kind by another part of its price. If cars differ it needs this to come from two small ones to a large one, or to another kind: taking out some stops at a time, each step on the way would cost more.
+    fn anew(&mut self, before: &mut Undo) {
+        let seed = self.random.below(self.goals.len());
+        let most = 1 + self.random.below(3);
+        let mut cars: Vec<usize> = Vec::with_capacity(most);
+        let near = self.near.get(seed).map_or(&[][..], Vec::as_slice);
+        for stop in std::iter::once(seed as u32).chain(near.iter().copied()) {
+            let car = self.now.who.get(stop as usize).copied().unwrap_or(NOBODY);
+            if car != NOBODY && !cars.contains(&(car as usize)) {
+                cars.push(car as usize);
+            }
+            if cars.len() == most {
+                break;
+            }
+        }
+        for car in cars {
+            if let Some(trip) = self.now.trips.get(car) {
+                before.trips.push((car, trip.clone()));
+            }
+            self.empty(car);
+        }
+        for share in &mut self.share {
+            *share = self.random.part();
+        }
+        self.put_back_noting(before);
+        self.share.iter_mut().for_each(|s| *s = 1.0);
     }
 
     /// Takes a row of stops with `stop` among them out of a tour, sometimes with a piece in the middle left in.
@@ -893,7 +922,11 @@ impl Work<'_> {
             return;
         }
         let empty = trip.calls.is_empty();
-        let price = if empty { wagon.price } else { 0.0 };
+        let price = if empty {
+            wagon.price * self.share.get(wagon.kind).copied().unwrap_or(1.0)
+        } else {
+            0.0
+        };
         let closing = goal.open.last().map_or(i64::MAX, |w| w.1);
         let onward = self.table.row(goal.at);
         let hither = self.back.row(goal.at);
@@ -1079,7 +1112,7 @@ impl Work<'_> {
             leave: clock(leave),
             visits,
             done: clock(time + i64::from(home.seconds)),
-            metres: u32::try_from(trip.metres).unwrap_or(u32::MAX),
+            metres: trip.metres,
             seconds: u32::try_from(seconds).unwrap_or(u32::MAX),
         }
     }

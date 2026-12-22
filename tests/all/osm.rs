@@ -202,7 +202,7 @@ fn ways() {
     assert_eq!(requests.len(), 1);
     assert_eq!(
         requests[0].uri(),
-        "http://127.0.0.1:5000/route/v1/driving/7.419700,43.731100;7.419500,43.736800;7.424600,43.738400?overview=simplified&alternatives=false"
+        "http://127.0.0.1:5000/route/v1/driving/7.419700,43.731100;7.419500,43.736800;7.424600,43.738400?overview=simplified&alternatives=false&continue_straight=false"
     );
     let routes = done(osm().routed(&ask, &[answer(ROUTE)]));
     assert_eq!(
@@ -265,7 +265,7 @@ fn ways() {
             .uri()
             .query()
             .unwrap()
-            .ends_with("&exclude=motorway%2Cferry")
+            .contains("&exclude=motorway%2Cferry&")
     );
     let bikes = Way {
         by: By::Cycle,
@@ -464,4 +464,69 @@ fn nothing_brings_it_down() {
     for whole in [SHOP, &format!("[{STREET}]"), ROUTE, TABLE] {
         torture(whole, &osm(), &way);
     }
+}
+
+#[test]
+fn page_after_page() {
+    let ask = Search {
+        text: "restaurant".into(),
+        ..Search::default()
+    };
+    let some = |from: usize, count: usize| {
+        let one = |i: usize| SHOP.replace("101254", &(from + i).to_string());
+        answer(format!(
+            "[{}]",
+            (0..count).map(one).collect::<Vec<_>>().join(",")
+        ))
+    };
+    let first = done(osm().searched(&ask, &some(100, 40)));
+    assert!(first.next.starts_with("100,101,") && first.next.ends_with(",139"));
+    let second = Search {
+        page: first.next.clone(),
+        ..ask.clone()
+    };
+    let request = osm().search(&second).unwrap();
+    assert!(
+        request
+            .uri()
+            .to_string()
+            .contains("&exclude_place_ids=100%2C101%2C")
+    );
+    let next = done(osm().searched(&second, &some(140, 40))).next;
+    assert!(next.starts_with("100,") && next.ends_with(",178,179"));
+    assert_eq!(done(osm().searched(&second, &some(140, 39))).next, "");
+    let wrong = Search {
+        page: "1;2".into(),
+        ..ask
+    };
+    assert_eq!(osm().search(&wrong).unwrap_err(), Error::BadField("page"));
+}
+
+/// OSRM always says "Ok" or why not.
+#[test]
+fn nothing_is_not_anything() {
+    let way = Way {
+        stops: three(),
+        ..Way::default()
+    };
+    for body in [
+        "null",
+        "[]",
+        "5",
+        "{}",
+        r#"{"ok":true}"#,
+        r#"{"code":"Ok","routes":[]}"#,
+    ] {
+        assert_eq!(
+            unknown(osm().routed(&way, &[answer(body)])),
+            "damaged",
+            "{body}"
+        );
+    }
+    let nowhere = SHOP.replace("43.7383976", "");
+    let found = osm().located(
+        &Address::default(),
+        &answer(format!("[{nowhere},{STREET}]")),
+    );
+    assert_eq!(done(found).len(), 1);
 }

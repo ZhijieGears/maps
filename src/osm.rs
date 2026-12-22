@@ -12,7 +12,7 @@ use crate::point::{Area, Point};
 use crate::polyline::from_polyline;
 use crate::table::{Leg, Table};
 use crate::wire::{
-    AGENT, along, around, country, degree, each, find, form, joined, json, lacking, leg, list,
+    AGENT, all, along, around, country, degree, each, find, form, joined, json, lacking, leg, list,
     number, pairs, request, sort, text, token, unclear, way, within_country, words,
 };
 
@@ -20,6 +20,8 @@ use crate::wire::{
 const POINTS: usize = 100;
 /// How many places are asked for at once: the most Nominatim gives.
 const PLACES: usize = 40;
+/// How long the list of places already seen may be: servers refuse addresses over 8 KB.
+const SEEN: usize = 6000;
 
 /// Where your servers are. What you do not have stays empty: asking for it is `NotOffered`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -158,10 +160,12 @@ impl Provider for Osm {
     }
 
     fn located(&self, ask: &Address, answer: &Response<Vec<u8>>) -> Answer<Vec<Place>> {
-        places(answer).map(|mut places| {
-            within_country(&mut places, &ask.country);
-            places
-        })
+        open(answer)
+            .and_then(|value| places(&value))
+            .map(|mut places| {
+                within_country(&mut places, &ask.country);
+                places
+            })
     }
 
     fn describe(&self, point: Point, language: &str) -> Result<Request<Vec<u8>>, Error> {
@@ -200,13 +204,15 @@ impl Provider for Osm {
         if !ask.kinds.is_empty() {
             return Err(Error::NotOffered("kinds"));
         }
-        if !ask.page.is_empty() {
+        let known = |b: u8| b.is_ascii_digit() || b == b',';
+        if ask.page.len() > SEEN || !ask.page.bytes().all(known) {
             return Err(Error::BadField("page"));
         }
         let mut fields = vec![
             ("q", ask.text.clone()),
             ("countrycodes", ask.country.to_ascii_lowercase()),
             ("limit", PLACES.to_string()),
+            ("exclude_place_ids", ask.page.clone()),
         ];
         if ask.phone {
             fields.push(("extratags", "1".to_owned()));
@@ -229,13 +235,13 @@ impl Provider for Osm {
     }
 
     fn searched(&self, ask: &Search, answer: &Response<Vec<u8>>) -> Answer<Page> {
-        places(answer).map(|mut places| {
-            within_country(&mut places, &ask.country);
-            sort(&mut places, ask.near, ask.within);
-            Page {
-                places,
-                next: String::new(),
-            }
+        open(answer).and_then(|value| {
+            let next = next(&value, &ask.page);
+            places(&value).map(|mut places| {
+                within_country(&mut places, &ask.country);
+                sort(&mut places, ask.near, ask.within);
+                Page { places, next }
+            })
         })
     }
 
@@ -258,7 +264,8 @@ impl Provider for Osm {
     }
 
     fn looked(&self, answer: &Response<Vec<u8>>) -> Answer<Place> {
-        places(answer).and_then(|places| match places.into_iter().next() {
+        let places = open(answer).and_then(|value| places(&value));
+        places.and_then(|places| match places.into_iter().next() {
             Some(place) => Answer::Done(place),
             None => Answer::Refused(Why::NotFound, Said::default()),
         })
@@ -276,6 +283,8 @@ impl Provider for Osm {
                         if ask.others { "true" } else { "false" }.to_owned(),
                     ),
                     ("exclude", exclude(ask.avoid)),
+                    // It may turn round at a stop, as it does for a table.
+                    ("continue_straight", "false".to_owned()),
                 ];
                 self.osrm(ask.by, ask.leave, "route", stops, fields)
             })
@@ -291,6 +300,10 @@ impl Provider for Osm {
                 value => value,
             };
             value.and_then(|value| {
+                // Even if there is no way it says so.
+                if list(&value, "routes").is_empty() {
+                    return lacking("routes");
+                }
                 if list(&value, "waypoints")
                     .iter()
                     .any(|w| self.is_off(Some(w)))
@@ -522,14 +535,33 @@ fn failed<T>(status: StatusCode, mut said: Said) -> Answer<T> {
     Answer::Refused(why, said)
 }
 
-fn places(answer: &Response<Vec<u8>>) -> Answer<Vec<Place>> {
-    open(answer).and_then(|value| {
-        let Some(found) = value.as_array() else {
-            return lacking("places");
-        };
-        let places: Option<Vec<Place>> = found.iter().map(place).collect();
-        places.map_or_else(|| lacking("lat"), Answer::Done)
-    })
+fn places(value: &Value) -> Answer<Vec<Place>> {
+    match value.as_array() {
+        Some(found) => all(found, place),
+        None => lacking("places"),
+    }
+}
+
+/// The next page is asked for by the numbers of all places seen so far. Empty if there are no more.
+fn next(value: &Value, seen: &str) -> String {
+    let found = value.as_array().map_or(&[][..], Vec::as_slice);
+    if found.len() < PLACES {
+        return String::new();
+    }
+    let mut out = seen.to_owned();
+    for one in found {
+        let id = text(one, "place_id");
+        if !id.is_empty() {
+            if !out.is_empty() {
+                out.push(',');
+            }
+            out.push_str(&id);
+        }
+    }
+    if out.len() > SEEN || out == seen {
+        return String::new();
+    }
+    out
 }
 
 fn place(one: &Value) -> Option<Place> {

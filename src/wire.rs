@@ -11,8 +11,8 @@ use crate::table::{LONGEST, Leg, PAIRS};
 /// What we call ourselves.
 pub(crate) const AGENT: &str = concat!("maps/", env!("CARGO_PKG_VERSION"));
 
-/// How long an answer may be: long ways with all their points come in some.
-const ANSWER: usize = 64 * 1024 * 1024;
+/// How long an answer may be. The longest ways with all their points have a few megabytes; once read it takes up to 25 times as much memory.
+const ANSWER: usize = 16 * 1024 * 1024;
 
 /// How many stops a way may have.
 const STOPS: usize = 500;
@@ -102,6 +102,15 @@ pub(crate) fn text(value: &Value, path: &str) -> String {
 pub(crate) fn find<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
     path.split('/')
         .try_fold(value, |value, name| value.get(name))
+}
+
+/// The places in a list. One without a position is left out, as nobody could go there; if none has any, the answer cannot be read.
+pub(crate) fn all(found: &[Value], read: impl Fn(&Value) -> Option<Place>) -> Answer<Vec<Place>> {
+    let places: Vec<Place> = found.iter().filter_map(read).collect();
+    if places.is_empty() && !found.is_empty() {
+        return lacking("location");
+    }
+    Answer::Done(places)
 }
 
 /// What is in a list; nothing if there is none.

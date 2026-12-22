@@ -1,8 +1,8 @@
 //! The answers here are written after the documentation of Google.
 
 use maps::{
-    Address, Avoid, By, Error, Fit, Google, GoogleKeys, Leave, Leg, Money, Pairs, Point, Provider,
-    Search, Toll, Typed, Way, Why, to_polyline,
+    Address, Avoid, By, Closed, Error, Fit, Google, GoogleKeys, Leave, Leg, Money, Pairs, Point,
+    Provider, Search, Toll, Typed, Way, Why, to_polyline,
 };
 use serde_json::json;
 
@@ -175,7 +175,10 @@ fn places() {
         ),
         ("Mountain", "australian_restaurant", "+61 2 0000 0000", 11.0)
     );
-    assert!(page.places[1].closed && !first.closed);
+    assert_eq!(
+        (page.places[1].closed, first.closed),
+        (Closed::ForGood, Closed::No)
+    );
     let next = google()
         .search(&Search {
             page: page.next.clone(),
@@ -584,4 +587,67 @@ fn nothing_brings_it_down() {
     for whole in [GEO, PLACES, ROUTES, MATRIX] {
         torture(whole, &google(), &way);
     }
+}
+
+/// Only `{}` is "nothing there"; what a proxy or a broken line gives is not.
+#[test]
+fn nothing_is_not_anything() {
+    let (address, words, typed) = (Address::default(), Search::default(), Typed::default());
+    let way = Way {
+        stops: vec![at(1.0, 1.0), at(2.0, 2.0)],
+        ..Way::default()
+    };
+    for body in [
+        "null",
+        "[]",
+        "5",
+        "\"OK\"",
+        r#"{"ok":true}"#,
+        r#"{"results":{},"places":1,"routes":null,"suggestions":""}"#,
+    ] {
+        let one = &answer(body);
+        assert_eq!(
+            unknown(google().located(&address, one)),
+            "damaged",
+            "{body}"
+        );
+        assert_eq!(
+            unknown(google().described(at(1.0, 1.0), one)),
+            "damaged",
+            "{body}"
+        );
+        assert_eq!(unknown(google().searched(&words, one)), "damaged", "{body}");
+        assert_eq!(
+            unknown(google().suggested(&typed, one)),
+            "damaged",
+            "{body}"
+        );
+        assert_eq!(
+            unknown(google().routed(&way, &[answer(body)])),
+            "damaged",
+            "{body}"
+        );
+    }
+    let none = &answer("{}");
+    assert_eq!(done(google().located(&address, none)), []);
+    assert_eq!(done(google().described(at(1.0, 1.0), none)), None);
+    assert_eq!(done(google().searched(&words, none)).places, []);
+    assert_eq!(done(google().suggested(&typed, none)), []);
+    assert_eq!(done(google().routed(&way, &[answer("{}")])), []);
+
+    // One place nobody knows where it is does not spoil the others.
+    let some = PLACES.replacen(
+        r#""location":{"latitude":-33.8758,"longitude":151.2076}"#,
+        r#""location":{}"#,
+        1,
+    );
+    assert_eq!(
+        done(google().searched(&words, &answer(some))).places.len(),
+        1
+    );
+    let shut = PLACES.replace("CLOSED_PERMANENTLY", "CLOSED_TEMPORARILY");
+    assert_eq!(
+        done(google().searched(&words, &answer(shut))).places[1].closed,
+        Closed::ForNow
+    );
 }

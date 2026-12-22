@@ -19,9 +19,9 @@ fn check(table: &Table, stops: &[Stop], cars: &[Car], plan: &Plan) -> f64 {
             let open = |w: &Window| w.from <= visit.begin && visit.begin <= w.to;
             assert!(stop.open.is_empty() || stop.open.iter().any(open));
             assert_eq!(visit.leave, visit.begin + stop.stay);
-            assert!(stop.cars.is_empty() || stop.cars.contains(&tour.car));
+            assert!(stop.cars.as_ref().is_none_or(|all| all.contains(&tour.car)));
             (at, time) = (Some(stop.at), visit.leave);
-            metres += leg.metres;
+            metres += u64::from(leg.metres);
             seconds += leg.seconds;
             for (sum, one) in load.iter_mut().zip(&stop.load) {
                 *sum += u64::from(*one);
@@ -33,16 +33,16 @@ fn check(table: &Table, stops: &[Stop], cars: &[Car], plan: &Plan) -> f64 {
         assert_eq!(tour.done, time + home.seconds);
         assert_eq!(
             (tour.metres, tour.seconds),
-            (metres + home.metres, seconds + home.seconds)
+            (metres + u64::from(home.metres), seconds + home.seconds)
         );
-        assert!(tour.done <= car.hours.to && tour.metres <= car.metres);
+        assert!(tour.done <= car.hours.to && tour.metres <= u64::from(car.metres));
         assert!(
             load.iter()
                 .zip(&car.room)
                 .all(|(load, room)| load <= &u64::from(*room))
         );
         cost += f64::from(car.price)
-            + f64::from(tour.metres) / 1000.0 * f64::from(car.per_km)
+            + tour.metres as f64 / 1000.0 * f64::from(car.per_km)
             + f64::from(tour.seconds) / 3600.0 * f64::from(car.per_hour);
     }
     for left in &plan.left {
@@ -128,7 +128,7 @@ fn one_car_finds_the_shortest_way() {
         }];
         let found = plan(&table, &stops, &cars, 500).unwrap();
         check(&table, &stops, &cars, &found);
-        assert_eq!(found.tours[0].metres, shortest(&table, 7));
+        assert_eq!(found.tours[0].metres, u64::from(shortest(&table, 7)));
     }
 }
 
@@ -161,9 +161,10 @@ fn every_promise_is_kept() {
                 stay: dice.below(900),
                 open: (0..dice.below(4)).map(|_| window(&mut dice)).collect(),
                 load: (0..dice.below(5)).map(|_| dice.below(60)).collect(),
-                cars: (0..dice.below(3))
-                    .map(|_| dice.below(fleet as u32) as usize)
-                    .collect(),
+                cars: (dice.below(3) > 0).then(|| {
+                    let all = 0..1 + dice.below(2);
+                    all.map(|_| dice.below(fleet as u32) as usize).collect()
+                }),
                 weight: 1 + dice.below(3),
             })
             .collect();
@@ -354,7 +355,7 @@ fn why_nobody_goes() {
         }]
     );
     let mine = Stop {
-        cars: vec![1],
+        cars: Some(vec![1]),
         ..stop(1)
     };
     let found = plan(
@@ -383,13 +384,6 @@ fn what_cannot_be() {
         (stop(3), "at"),
         (
             Stop {
-                stay: u32::MAX,
-                ..stop(1)
-            },
-            "stay",
-        ),
-        (
-            Stop {
                 load: vec![0; 5],
                 ..stop(1)
             },
@@ -404,7 +398,7 @@ fn what_cannot_be() {
         ),
         (
             Stop {
-                cars: vec![1],
+                cars: Some(vec![1]),
                 ..stop(1)
             },
             "cars",
@@ -424,7 +418,7 @@ fn what_cannot_be() {
             "open",
         ),
     ] {
-        assert_eq!(bad(stop, car.clone()), Error::BadField(field));
+        assert_eq!(bad(stop, car.clone()), Error::BadStop(0, field));
     }
     for (car, field) in [
         (
@@ -455,15 +449,8 @@ fn what_cannot_be() {
             },
             "room",
         ),
-        (
-            Car {
-                price: u32::MAX,
-                ..car.clone()
-            },
-            "price",
-        ),
     ] {
-        assert_eq!(bad(stop(1), car), Error::BadField(field));
+        assert_eq!(bad(stop(1), car), Error::BadCar(0, field));
     }
     let wide = Table::new(1, 2, |_, _| None).unwrap();
     assert_eq!(plan(&wide, &[], &[], 0), Err(Error::BadField("table")));
@@ -510,4 +497,124 @@ fn a_town_of_real_size() {
     let good = plan(&table, &stops, &cars, 3000).unwrap();
     assert!(check(&table, &stops, &cars, &good) < check(&table, &stops, &cars, &quick) * 0.95);
     assert!(good.left.is_empty());
+}
+
+/// If cars differ it must not stay with those it began with.
+#[test]
+fn the_right_cars() {
+    // Four stops at one place; the last only for the car that costs more. That one can do all.
+    let here = Table::new(1, 1, |_, _| Some(Leg::default())).unwrap();
+    let mut stops = vec![Stop::default(); 4];
+    stops[3].cars = Some(vec![1]);
+    let priced = |price, room| Car {
+        price,
+        room,
+        start: Some(0),
+        end: Some(0),
+        ..Car::default()
+    };
+    let found = plan(
+        &here,
+        &stops,
+        &[priced(1226, vec![]), priced(1933, vec![])],
+        1000,
+    )
+    .unwrap();
+    assert_eq!((found.tours.len(), found.cost), (1, 1933.0));
+
+    // Large and small ones: against what comes out if some are taken away beforehand.
+    let mut dice = Dice(77);
+    for _ in 0..4 {
+        let table = town(41, &mut dice);
+        let stops: Vec<Stop> = (1..=40)
+            .map(|at| Stop {
+                load: vec![5 + dice.below(55)],
+                ..stop(at)
+            })
+            .collect();
+        let cars: Vec<Car> = (0..10)
+            .map(|i| {
+                if i % 2 == 0 {
+                    priced(6000, vec![700])
+                } else {
+                    priced(4500, vec![350])
+                }
+            })
+            .collect();
+        let found = plan(&table, &stops, &cars, 0).unwrap();
+        let mut best = check(&table, &stops, &cars, &found);
+        for large in 0..=3 {
+            for small in 0..=5 {
+                let mut some = cars.clone();
+                for (i, car) in some.iter_mut().enumerate() {
+                    if i / 2 >= [large, small][i % 2] {
+                        car.stops = 0;
+                    }
+                }
+                let other = plan(&table, &stops, &some, 3000).unwrap();
+                if other.left.is_empty() {
+                    best = best.min(other.cost);
+                }
+            }
+        }
+        assert!(
+            found.left.is_empty() && found.cost <= best * 1.01,
+            "{} {best}",
+            found.cost
+        );
+    }
+}
+
+#[test]
+fn nobody_and_any_time() {
+    let table = town(3, &mut Dice(3));
+    let nobody = Stop {
+        cars: Some(vec![]),
+        ..stop(1)
+    };
+    let found = plan(&table, &[stop(2), nobody], &[Car::default()], 10).unwrap();
+    let why = Unserved::Cars;
+    assert_eq!(found.left, [Left { stop: 1, why }]);
+
+    // Seconds since 1970 are times, too.
+    let from = 1_797_933_600;
+    let late = Stop {
+        open: vec![Window {
+            from,
+            to: from + 60,
+        }],
+        ..stop(1)
+    };
+    let found = plan(&table, &[late], &[Car::default()], 10).unwrap();
+    assert_eq!(found.tours[0].visits[0].begin, from);
+    // As late as can be.
+    let last = Stop {
+        stay: u32::MAX,
+        ..stop(1)
+    };
+    let found = plan(&table, &[last.clone(), stop(2)], &[Car::default()], 10).unwrap();
+    assert_eq!((found.tours[0].done, found.left.len()), (u32::MAX, 1));
+
+    // Which one is wrong is said.
+    let wrong = plan(&table, &[stop(1), stop(1), stop(9)], &[Car::default()], 1).unwrap_err();
+    assert_eq!(
+        (wrong, wrong.to_string().as_str()),
+        (Error::BadStop(2, "at"), "bad_stop 2: at")
+    );
+}
+
+#[test]
+fn farther_than_the_moon() {
+    let far = Leg {
+        metres: 80_000_000,
+        seconds: 0,
+    };
+    let table = Table::new(61, 61, |_, _| Some(far)).unwrap();
+    let stops: Vec<Stop> = (1..=60).map(stop).map(|s| Stop { stay: 0, ..s }).collect();
+    let car = Car {
+        start: Some(0),
+        ..Car::default()
+    };
+    let found = plan(&table, &stops, &[car], 10).unwrap();
+    assert_eq!(found.tours[0].metres, 4_800_000_000);
 }

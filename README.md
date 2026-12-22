@@ -2,7 +2,7 @@
 
 Where an address is, what is near, how far it is by road, and in which order to go to many places, for programs written in Rust.
 
-- **By itself**, without any provider: distances over the ground, what is nearest, the area around a point, the shifted positions of China (GCJ-02, BD-09), ways as short texts, and **the best tours** for a fleet: up to 2000 stops and 500 cars, with opening times, loads, working hours and prices.
+- **By itself**, without any provider: distances over the ground, what is nearest, the area around a point, the shifted positions of China (GCJ-02, BD-09), ways as short texts, and **the best tours** for a fleet: up to 2000 stops and 500 cars (of different kinds), with opening times, loads, working hours and prices.
 - **With a provider** (features `amap`, `google`, `osm`), all with the same functions, the trait `Provider`: address to position and back, places by name or kind, suggestions while somebody types, a way along the roads with tolls, and a table of distances and times between many points. **Amap** (高德) knows China, **Google Maps** the world, and `osm` is **your own servers** with the data of OpenStreetMap, Nominatim and OSRM.
 
 For every matter there are two functions: one makes the **request**, which you send; the other says what the **answer** means: done, refused, or not known. Nothing is sent from here: no network, file, clock, thread or random source is used, and nothing is kept between calls. The same input gives the same output. There is no `unsafe` code in this crate.
@@ -29,7 +29,7 @@ let places = [Point::new(52.5251, 13.3694)?, Point::new(52.5200, 13.4050)?, Poin
 let table = Table::guess(&places, 1.3, 25.0)?; // straight × 1.3 at 25 km/h; better: from a provider, see below
 assert_eq!(table.get(0, 1), Some(Leg { metres: 3227, seconds: 465 }));
 
-// Times are seconds from any moment you choose, here from midnight.
+// Times are seconds from any moment you choose, here from midnight; those since 1970 will do, too.
 let hours = |from: u32, to: u32| Window { from: from * 3600, to: to * 3600 };
 let stops = [
     Stop { at: 1, stay: 600, load: vec![120], open: vec![hours(9, 12), hours(14, 17)], ..Stop::default() },
@@ -55,20 +55,20 @@ First as many stops as possible are served (by their `weight`), then it is made 
 | `stay` | seconds it takes there | 0 |
 | `open` | when the work may **begin**, both ends included; at most 20; who is early waits | always |
 | `load` | how much of each kind, at most 4 kinds (grams, litres). The sum of a tour must fit: either all is delivered or all is fetched | nothing |
-| `cars` | which may go there, such as those with a lift or the right skill | all |
-| `weight` | how much it matters if not all can be served | 1 |
+| `cars` | `Some(vec![0, 2])`: which may go there, such as those with a lift or the right skill. **`Some(vec![])` is nobody**, `None` is all | `None` |
+| `weight` | how much it matters if not all can be served, 1 to 1,000,000 | 1 |
 
 | `Car` | | default |
 |---|---|---|
 | `start`, `end` | its row and column in the table; `None` is wherever the first or last stop is | `None` |
 | `hours` | leaves at `from` or later, is done at `to` or earlier | no limit |
 | `room` | for each kind of load; a kind not given has no limit | no limit |
-| `stops`, `metres` | how many, how far at most | no limit |
+| `stops`, `metres` | how many (`usize`), how far (`u32`) at most | the greatest number: no limit |
 | `price`, `per_km`, `per_hour` | what it costs | 0, 1, 0 |
 
-`Plan { tours, left, cost }` → `Tour { car, leave, visits, done, metres, seconds }` → `Visit { stop, arrive, begin, leave }`. A car that is not needed has no tour. `Left::why` is that of the car that comes closest: `Cars` none may go there, `NoWay` no road in the table, `Room`, `TooFar`, `TooLate` (closed or working hours over, even if it goes there alone), `Busy` (alone it could, but it was needed elsewhere: more cars or time would help).
+`Plan { tours, left, cost }` → `Tour { car, leave, visits, done, metres, seconds }` → `Visit { stop, arrive, begin, leave }`. A car that is not needed has no tour. `cost` is an `f64`. `Left::why` is that of the car that comes closest, if it goes **only there**: `Cars` none may, `NoWay` no road in the table from its start or to its end, `Room` (or it may make no stop), `TooFar`, `TooLate` (closed, or working hours over), `Busy` (it could, but was needed elsewhere: more cars or time would help). Ask again for the pairs in `Table::unsure()` first: a stop is not served if the way there from the start of the car, or from there to its end, is missing.
 
-**How good, how long.** Compared with the best plans ever published for 11 well-known problems of 100 to 1000 stops, those found with `tries` 0 cost 0.9 % more on average. On one core of a laptop: 100 stops 0.3 s, 500 stops 1 s, 1000 stops 5 s, up to 11 s if a car has very many stops; memory: 20 MB, most of it the table. The time is that of your thread, so do not do it in a request somebody waits for. `tries` is how often to try, 20,000 + 200 for each stop if 0: twice as many take twice as long; 5000 are enough for a first look. PyVRP 0.14.1, a well-known solver, was 2.2 % off after the same 0.3 s with 100 to 300 stops, where this one was 1.1 % off.
+**How good, how long.** Compared with the best plans ever published for 11 well-known problems of 100 to 1000 stops, those found with `tries` 0 cost 0.9 % more on average; these have cars that are all alike. If cars differ, the best is not known; against the best of many runs it was 0.3 % with 20 to 80 stops, and 3 % (8 % at worst, about one car too many) with 150 stops, 12 cars and opening hours, 2 % with `tries` 100,000. On one core of a laptop: 100 stops 0.3 s, 500 stops 1 s, 1000 stops 5 s, up to 11 s if a car has very many stops; memory: 20 MB, most of it the table. The time is that of your thread, so do not do it in a request somebody waits for. `tries` is how often to try, 20,000 + 200 for each stop if 0: twice as many take twice as long and mostly, not always, find something cheaper; 5000 are enough for a first look. PyVRP 0.14.1, a well-known solver, was 2.2 % off after the same 0.3 s with 100 to 300 stops, where this one was 1.1 % off.
 
 ## A provider
 
@@ -117,15 +117,15 @@ assert_eq!(requests.len(), 9); // 25 × 25 pairs each
 An empty text in what you fill in means "not given". Give the same `ask` to both functions. Send the requests of one `route` or `table` side by side only as fast as your account allows; if one answer is `Unknown` or `Refused`, so is the whole: keep the good answers, send only the bad ones again, then put all together.
 
 - **`Address`** `{ text, country, city, language }`: the whole address in one line. `country` is two capital letters; what is found in another country is dropped. `city` only for Amap.
-- **`Search`** `{ text, kinds, near, within, country, city, language, page, phone }`: `kinds` in the provider's words (`restaurant` for Google, `050000` for Amap). `within` metres of `near`, 1 to 50,000; then the nearest come first. The next page: the same with `page: page.next`, until `next` is empty.
+- **`Search`** `{ text, kinds, near, within, country, city, language, page, phone }`: `kinds` in the provider's words (`restaurant` for Google, `050000` for Amap). `within` metres of `near`, 1 to 50,000; then the nearest come first. The next page: the same with `page: page.next`, until `next` is empty. `osm` gives the best known 40 first, not the nearest: ask for all pages, or for less `within`.
 - **`Typed`** `{ text, near, country, city, language, session }`: ask at every few letters. For Google make a new `session` (up to 36 letters, digits, `-`) for each time somebody types, and give it to `look` when they choose: all that then costs one question.
-- **`Place`** `{ id, name, address, parts, point, fit, kind, phone, closed, entrance, metres }`; `parts` is `Parts { country, country_code, state, city, district, quarter, street, number, postcode, area }`. What the provider does not say is empty.
-- **`Fit`**: `House` this very house; `Between` reckoned from its neighbours; `Street` anywhere along it; `Area` the middle of a town or a postcode; `Unsaid`. All three give a street or a town when they do not know the house: **always look at it**.
+- **`Place`** `{ id, name, address, parts, point, fit, kind, phone, closed, entrance, metres }`; `closed` is `Closed::No` (or not said), `ForNow`, `ForGood`; `parts` is `Parts { country, country_code, state, city, district, quarter, street, number, postcode, area }`. What the provider does not say is empty; a place without a position is left out.
+- **`Fit`**: `House` this very house; `Between` reckoned from its neighbours; `Street` anywhere along it; `Area` the middle of a town or a postcode; `Unsaid`. All three give a street or a town when they do not know the house: **always look at it**, and with `describe` at `metres`, too: from the middle of the sea the answer may be a country far away.
 - **`Way`** `{ stops, by, avoid, leave, path, toll, others }`: 2 to 500 stops in this order. `By`: `Drive` (default), `Scooter`, `Cycle`, `Walk`. `Avoid { tolls, motorways, ferries }`. `Leave`: `Any` (default), `Now` with the traffic of the moment, `At(jiff::Timestamp)`. `path: true` for all points, to draw it; `others: true` for more than one way, only with two stops.
 - **`Route`** `{ metres, seconds, legs, path, toll }`: a `Leg { metres, seconds }` for each stop but the first. `Toll`: `Unsaid`, `Free`, `Costs(Vec<Money>)`, one sum for each currency, empty if only known that it costs.
 - **`Pairs`** `{ from, to, by, avoid, leave }`: rows and columns, `to` empty for each to each. `Table::get(row, column)` is `None` for no way; pairs the provider failed at are also in `Table::unsure()`: ask again for these, or they are taken for "no way" in a plan. From your own numbers: `Table::new(rows, columns, |r, c| Some(Leg { .. }))`.
 
-`Answer<T>`: `Done(T)`, `Refused(Why, Said)`, `Unknown(Said)`; `answer.map(f)` changes what is in it. `Why`: `NotFound` only from `looked`: the place is gone; `Elsewhere` no map of there; `Limit` nothing left of a day or of the money; `Rights` the key; `Invalid`; `Other`. `why.code()` never changes. `Said { code, text }` are the provider's words, for you, not for customers; the codes `damaged` and `too_large` are ours, for an answer nobody can read or over 64 MB.
+`Answer<T>`: `Done(T)`, `Refused(Why, Said)`, `Unknown(Said)`; `answer.map(f)` changes what is in it. `Why`: `NotFound` only from `looked`: the place is gone; `Elsewhere` no map of there; `Limit` nothing left of a day or of the money; `Rights` the key; `Invalid`; `Other`. `why.code()` never changes. `Said { code, text }` are the provider's words, for you, not for customers; the codes `damaged` and `too_large` are ours, for an answer nobody can read or over 16 MB.
 
 ### What each can do
 
@@ -140,7 +140,7 @@ An empty text in what you fill in means "not given". Give the same `ask` to both
 | `kinds` | several | one with a text, up to 50 without | no: write the kind as text |
 | `phone` | yes | yes, costs more | if it is on the map |
 | `by` | all four | all four, where Google has them | those you gave a server for |
-| `avoid` | by car, all three | all three | if your profile of OSRM can |
+| `avoid` | by car, all three; `tolls` is only "fewer" | all three | what your profile of OSRM has as `excludable`, each combination by itself |
 | `leave` | always the traffic of now, `At` never | all | `Any` |
 | `toll` | yes | yes, costs more | no |
 | requests for `route` | one for each leg | one for 27 stops | one for 100 stops |
@@ -148,7 +148,7 @@ An empty text in what you fill in means "not given". Give the same `ask` to both
 
 - **Amap.** The key is in the address of each request: keep it out of your log. A table of 100 points is 100 requests, which the free account does not allow in a second. A way with more than two stops is that of each leg by itself.
 - **Google.** Switch on the Geocoding API (it is version 4 here), the Places API (New) and the Routes API. Its terms allow you to store positions for 30 days only, place numbers (`id`) for ever, and to show what it says only on a Google map; read them. In mainland China its positions may be off by half a kilometre (GCJ-02): use Amap there. A used-up daily quota looks the same as too many questions at once: `Unknown`, `RESOURCE_EXHAUSTED`.
-- **OSM.** The addresses are those of your servers, each empty if you have none, without `/route/v1`. To find places by kind ("restaurant"), import the phrases once: `nominatim special-phrases --import-from-wiki`. Set `reach` (such as 300 metres): OSRM moves every point to the nearest road, however far that is, and gives a way even from the middle of the sea; with `reach` such a point has none. The public server of Nominatim is no replacement for your own: [its rules](https://operations.osmfoundation.org/policies/nominatim/) forbid more than one request a second, searching while somebody types, and more. Whoever shows this data must name [OpenStreetMap](https://www.openstreetmap.org/copyright).
+- **OSM.** The addresses are those of your servers, each empty if you have none, without `/route/v1`. To find places by kind ("restaurant"), import the phrases once: `nominatim special-phrases --import-from-wiki`. Set `reach` (such as 300 metres): OSRM moves every point to the nearest road, however far that is, and gives a way even from the middle of the sea; with `reach` such a point has none. The public server of Nominatim is no replacement for your own: read [its rules](https://operations.osmfoundation.org/policies/nominatim/). Whoever shows this data must name [OpenStreetMap](https://www.openstreetmap.org/copyright).
 
 An address does not move: store what was found with the address, where the terms allow it, and ask only once. The same goes for a table of places you go to every day.
 
@@ -169,7 +169,8 @@ assert_eq!(near.iter().map(|n| n.0).collect::<Vec<_>>(), [1, 2]); // (number, me
 let area = Area::around(berlin, 5_000.0)?; // Area { south, west, north, east }
 assert!(area.holds(Point::new(52.54, 13.42)?));
 
-// Maps of China: Amap, Tencent and Google count in GCJ-02, Baidu in BD-09. Outside of China nothing changes.
+// Maps of China: Amap, Tencent and Google count in GCJ-02, Baidu in BD-09. Outside of China GCJ-02 is GPS;
+// BD-09 is moved everywhere, so use it only for points in China.
 let gps = Point::new(39.911_954, 116.377_817)?;
 assert_eq!(gps.metres_to(to_gcj02(gps)).round(), 555.0);
 assert!(from_gcj02(to_gcj02(gps)).metres_to(gps) < 0.01);
@@ -182,7 +183,7 @@ assert_eq!(from_polyline("_p~iF~ps|U_ulLnnqC", 5)?, way);
 # Ok::<(), Error>(())
 ```
 
-`metres_to` is right to a hundred-thousandth, but for points nearly opposite each other on the globe, where it is to half a percent. An `Area` over the 180th degree has `west` greater than `east`: look for `lon >= west OR lon <= east` then. `Point::new` refuses what is not on the earth; a `Point { .. }` you made yourself is checked by whoever takes it (`BadField`), and `metres_to` gives NaN. GCJ-02 is applied inside rough borders of China (without Taiwan): within some kilometres of the border a point may be taken for the wrong side.
+`metres_to` is right to a hundred-thousandth, but for points nearly opposite each other on the globe, where it is to half a percent. An `Area` over the 180th degree has `west` greater than `east`: look for `lon >= west OR lon <= east` then. `Point::new` refuses what is not on the earth; a `Point { .. }` you made yourself is checked by whoever takes it (`BadField`), and `metres_to` gives NaN. GCJ-02 is applied inside rough borders of China (without Taiwan), which take in neighbours, too: Kathmandu, Bishkek and Chongjin are moved as if they were in China. Convert only what you know to be in China. `from_bd09` is the way back from `to_bd09`.
 
 ## Errors
 
@@ -193,7 +194,8 @@ From the functions that make something; what a provider says is an `Answer`.
 | `NotOffered(what)` | `not_offered` | the provider cannot do that |
 | `BadKey(which)` | `bad_key` | a key or the address of a server cannot be right |
 | `BadField(which)` | `bad_field` | something you gave cannot be so |
+| `BadStop(number, which)`, `BadCar(number, which)` | `bad_stop`, `bad_car` | the same in a plan: which stop or car, counted from 0, and which field |
 | `Damaged` | `damaged` | not a polyline |
-| `TooLarge(what)` | `too_large` | over a limit: 2000 stops, 500 cars, 4,000,000 pairs |
+| `TooLarge(what)` | `too_large` | over a limit: 2000 stops, 500 cars, 6,250,000 pairs in a table, a text that is too long |
 
 Apache-2.0.

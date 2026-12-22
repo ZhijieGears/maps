@@ -11,6 +11,10 @@ pub enum Error {
     BadKey(&'static str),
     /// Something in the question that cannot be so: which field.
     BadField(&'static str),
+    /// The same in a stop of a plan: which one, counted from 0, and which field.
+    BadStop(usize, &'static str),
+    /// The same in a car.
+    BadCar(usize, &'static str),
     /// It cannot be read.
     Damaged,
     /// More than a limit: of what.
@@ -24,6 +28,8 @@ impl Error {
             Self::NotOffered(_) => "not_offered",
             Self::BadKey(_) => "bad_key",
             Self::BadField(_) => "bad_field",
+            Self::BadStop(..) => "bad_stop",
+            Self::BadCar(..) => "bad_car",
             Self::Damaged => "damaged",
             Self::TooLarge(_) => "too_large",
         }
@@ -37,6 +43,9 @@ impl fmt::Display for Error {
             | Self::BadKey(what)
             | Self::BadField(what)
             | Self::TooLarge(what) => write!(f, "{}: {what}", self.code()),
+            Self::BadStop(which, field) | Self::BadCar(which, field) => {
+                write!(f, "{} {which}: {field}", self.code())
+            }
             Self::Damaged => f.write_str(self.code()),
         }
     }

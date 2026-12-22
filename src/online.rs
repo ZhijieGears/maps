@@ -126,7 +126,7 @@ pub struct Hint {
 /// Some of the places found.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
-    /// The places.
+    /// The places. Those for which the provider gives no position are left out.
     pub places: Vec<Place>,
     /// Where the next ones are, for [`Search::page`]; empty if there are no more.
     pub next: String,
@@ -151,8 +151,8 @@ pub struct Place {
     pub kind: String,
     /// Its telephone number, if you asked for it.
     pub phone: String,
-    /// Whether it is closed for good.
-    pub closed: bool,
+    /// Whether it has closed. Google only.
+    pub closed: Closed,
     /// Where one drives in, if the provider knows it.
     pub entrance: Option<Point>,
     /// How far it is from the point you asked about, in metres.
@@ -182,6 +182,18 @@ pub struct Parts {
     pub postcode: String,
     /// Amap only: the number of the district, six digits (`adcode`).
     pub area: String,
+}
+
+/// Whether a place has closed: not its opening hours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Closed {
+    /// No, or the provider does not say.
+    #[default]
+    No,
+    /// For now, such as for building work.
+    ForNow,
+    /// For good.
+    ForGood,
 }
 
 /// What a position stands for.

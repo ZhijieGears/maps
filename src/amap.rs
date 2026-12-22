@@ -14,7 +14,7 @@ use crate::online::{
 use crate::point::Point;
 use crate::table::{Leg, Table};
 use crate::wire::{
-    AGENT, along, around, country, degree, each, find, form, joined, json, lacking, leg, list,
+    AGENT, all, along, around, country, degree, each, find, form, joined, json, lacking, leg, list,
     number, pairs, request, sort, text, token, unclear, way, within_country, words,
 };
 
@@ -470,12 +470,6 @@ fn said(value: &Value) -> Said {
     }
 }
 
-/// All of a list, or an answer that something in it cannot be read.
-fn all(found: &[Value], read: impl Fn(&Value) -> Option<Place>) -> Answer<Vec<Place>> {
-    let places: Option<Vec<Place>> = found.iter().map(read).collect();
-    places.map_or_else(|| lacking("location"), Answer::Done)
-}
-
 fn poi(one: &Value) -> Option<Place> {
     let area = text(one, "adcode");
     let parts = Parts {
@@ -549,9 +543,15 @@ fn country_of(area: &str) -> &'static str {
 
 fn fit(level: &str) -> Fit {
     match level {
-        "门牌号" | "单元号" | "兴趣点" | "公交站台、地铁站" | "公交站台" | "地铁站" => {
-            Fit::House
-        }
+        "门牌号"
+        | "门址"
+        | "单元号"
+        | "兴趣点"
+        | "住宅区"
+        | "公交地铁站点"
+        | "公交站台、地铁站"
+        | "公交站台"
+        | "地铁站" => Fit::House,
         "道路" | "道路交叉路口" => Fit::Street,
         "国家" | "省" | "市" | "区县" | "开发区" | "乡镇" | "村庄" | "热点商圈" => {
             Fit::Area

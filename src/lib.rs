@@ -42,8 +42,8 @@ pub use error::Error;
 pub use google::{Google, GoogleKeys};
 #[cfg(feature = "online")]
 pub use online::{
-    Address, Answer, Avoid, By, Fit, Hint, Leave, Money, Page, Pairs, Parts, Place, Provider,
-    Route, Said, Search, Toll, Typed, Way, Why,
+    Address, Answer, Avoid, By, Closed, Fit, Hint, Leave, Money, Page, Pairs, Parts, Place,
+    Provider, Route, Said, Search, Toll, Typed, Way, Why,
 };
 #[cfg(feature = "osm")]
 pub use osm::{Osm, OsmServers};
