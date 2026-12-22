@@ -118,6 +118,20 @@ impl Table {
         self.unsure.push((row, column));
     }
 
+    /// The same with rows and columns changed.
+    pub(crate) fn turned(&self) -> Self {
+        let mut legs = Vec::with_capacity(self.legs.len());
+        for column in 0..self.columns {
+            legs.extend(self.legs.iter().skip(column).step_by(self.columns.max(1)));
+        }
+        Self {
+            rows: self.columns,
+            columns: self.rows,
+            legs,
+            unsure: Vec::new(),
+        }
+    }
+
     /// From how many points.
     pub fn rows(&self) -> usize {
         self.rows

@@ -311,6 +311,8 @@ struct Call {
 
 struct Work<'a> {
     table: &'a Table,
+    /// The same with rows and columns changed: the ways to a point lie together.
+    back: Table,
     goals: Vec<Goal>,
     wagons: Vec<Wagon>,
     /// Whether an empty car of each kind was looked at.
@@ -328,6 +330,8 @@ struct Work<'a> {
     now: State,
     best: State,
     random: Random,
+    /// After how many more places one is not seen.
+    unseen: u32,
 }
 
 /// A plan while we are looking.
@@ -396,6 +400,8 @@ impl<'a> Work<'a> {
         };
         Self {
             table,
+            back: table.turned(),
+            unseen: 0,
             parked: vec![false; wagons.len()],
             wagons,
             seen: vec![false; kinds.len()],
@@ -522,6 +528,11 @@ impl Random {
         ((u128::from(self.next()) * end as u128) >> 64) as usize
     }
 
+    /// How many places are seen until one is not.
+    fn blink(&mut self) -> u32 {
+        (self.part().max(1e-300).ln() / (1.0 - BLINK).ln()) as u32
+    }
+
     /// Between 0 and 1.
     fn part(&mut self) -> f64 {
         (self.next() >> 11) as f64 / 9_007_199_254_740_992.0
@@ -532,7 +543,7 @@ impl Random {
 const OUT: f64 = 10.0;
 const STRING: f64 = 10.0;
 /// How often a good place is not seen, so that not always the same plan comes out.
-const BLINK: u64 = u64::MAX / 100;
+const BLINK: f64 = 0.01;
 
 impl Work<'_> {
     fn run(&mut self, tries: u32) {
@@ -874,7 +885,8 @@ impl Work<'_> {
         let price = if empty { wagon.price } else { 0.0 };
         let closing = goal.open.last().map_or(i64::MAX, |w| w.1);
         let onward = self.table.row(goal.at);
-        let (mut from, mut free) = (wagon.start, wagon.from);
+        let hither = self.back.row(goal.at);
+        let (mut from, mut free) = (wagon.start.unwrap_or(NOWHERE), wagon.from);
         let last = Call {
             at: wagon.end.unwrap_or(NOWHERE),
             leg: trip.home,
@@ -886,15 +898,20 @@ impl Work<'_> {
             if free > closing {
                 return;
             }
-            let there = from.map_or(Some(HERE), |from| self.table.get(from, goal.at));
+            let there = if from == NOWHERE {
+                Some(HERE)
+            } else {
+                hither.get(from).copied().filter(Leg::is_there)
+            };
             let on = if next.at == NOWHERE {
                 Some(HERE)
             } else {
                 onward.get(next.at).copied().filter(Leg::is_there)
             };
-            if let (Some(there), Some(on)) = (there, on)
-                && self.random.next() > BLINK
-            {
+            if self.unseen == 0 {
+                self.unseen = self.random.blink();
+            } else if let (Some(there), Some(on)) = (there, on) {
+                self.unseen -= 1;
                 let was = if empty { HERE } else { next.leg };
                 let cost = price + wagon.cost(there) + wagon.cost(on) - wagon.cost(was);
                 if best.is_none_or(|b| cost < b.cost)
@@ -906,7 +923,7 @@ impl Work<'_> {
                     *best = Some(Spot { car, place, cost });
                 }
             }
-            (from, free) = (Some(next.at), next.free);
+            (from, free) = (next.at, next.free);
         }
     }
 
