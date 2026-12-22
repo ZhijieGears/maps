@@ -770,7 +770,10 @@ impl Work<'_> {
             }
             !out
         });
-        self.refresh(car);
+        // Without what was between them, two stops may have no way from one to the other, or a longer one.
+        if !self.refresh(car) {
+            self.empty(car);
+        }
     }
 
     /// Takes all stops out of a tour.
@@ -936,10 +939,10 @@ impl Work<'_> {
         }
     }
 
-    /// Computes everything about a tour again.
-    fn refresh(&mut self, car: usize) {
+    /// Computes everything about a tour again. Says whether it can be done.
+    fn refresh(&mut self, car: usize) -> bool {
         let (Some(trip), Some(wagon)) = (self.now.trips.get_mut(car), self.wagons.get(car)) else {
-            return;
+            return false;
         };
         let goals = &self.goals;
         trip.home = HERE;
@@ -947,8 +950,9 @@ impl Work<'_> {
         trip.metres = 0;
         trip.cost = 0.0;
         if trip.calls.is_empty() {
-            return;
+            return true;
         }
+        let mut works = true;
         let (mut from, mut time) = (wagon.start, wagon.from);
         let (mut metres, mut cost) = (0, wagon.price);
         let mut add = |leg: Leg| {
@@ -959,11 +963,14 @@ impl Work<'_> {
             let Some(goal) = goals.get(call.stop as usize) else {
                 continue;
             };
-            let leg = way(self.table, from, Some(goal.at)).unwrap_or(HERE);
+            let leg = way(self.table, from, Some(goal.at));
+            works &= leg.is_some();
+            let leg = leg.unwrap_or(HERE);
             add(leg);
             time += i64::from(leg.seconds);
-            // It was checked before that there is such a time.
-            time = goal.first(time).unwrap_or(time);
+            let begin = goal.first(time);
+            works &= begin.is_some();
+            time = begin.unwrap_or(time);
             time += goal.stay;
             (call.leg, call.free) = (leg, time);
             from = Some(goal.at);
@@ -971,11 +978,14 @@ impl Work<'_> {
                 *sum += load;
             }
         }
-        let home = way(self.table, from, wagon.end).unwrap_or(HERE);
+        let home = way(self.table, from, wagon.end);
+        works &= home.is_some();
+        let home = home.unwrap_or(HERE);
         add(home);
         trip.home = home;
         (trip.metres, trip.cost) = (metres, cost);
         latest(goals, trip, wagon.to);
+        works && time + i64::from(home.seconds) <= wagon.to && metres <= wagon.metres
     }
 
     /// Adds up what the plan costs and misses.

@@ -168,7 +168,12 @@ impl Provider for Osm {
         if !point.is_real() {
             return Err(Error::BadField("point"));
         }
-        let fields = vec![("lat", degree(point.lat)), ("lon", degree(point.lon))];
+        let fields = vec![
+            ("lat", degree(point.lat)),
+            ("lon", degree(point.lon)),
+            // An address, not the parking lot or the bench that lies nearer.
+            ("layer", "address".to_owned()),
+        ];
         self.nominatim("/reverse", fields, language)
     }
 

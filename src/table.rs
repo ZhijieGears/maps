@@ -144,7 +144,7 @@ impl Table {
 
     /// The way from one to another. `None` if there is none, if nobody knows ([`Table::unsure`]), and for a row or column that is not there.
     pub fn get(&self, row: usize, column: usize) -> Option<Leg> {
-        if column >= self.columns {
+        if row >= self.rows || column >= self.columns {
             return None;
         }
         let leg = self.legs.get(row * self.columns + column)?;
