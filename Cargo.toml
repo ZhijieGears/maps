@@ -1,0 +1,44 @@
+[package]
+name = "maps"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+description = "Addresses to positions, places nearby, distances and times, and the best order of stops"
+repository = "https://github.com/ZhijieGears/maps"
+publish = false
+
+[features]
+# Amap: China.
+amap = ["online", "dep:md-5"]
+# Google Maps: worldwide.
+google = ["online"]
+# Your own servers with the data of OpenStreetMap: Nominatim and OSRM.
+osm = ["online"]
+# What the providers share.
+online = ["dep:http", "dep:jiff", "dep:serde_json"]
+
+[dependencies]
+http = { version = "1.6", optional = true }
+jiff = { version = "1.1.1", default-features = false, features = ["std"], optional = true }
+md-5 = { version = "0.11", optional = true }
+serde_json = { version = "1.0.157", optional = true }
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+expect_used = "warn"
+panic = "warn"
+unwrap_used = "warn"
+indexing_slicing = "warn"
+allow_attributes_without_reason = "warn"
+
+[profile.release]
+debug = "line-tables-only"
