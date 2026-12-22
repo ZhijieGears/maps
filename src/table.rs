@@ -20,6 +20,14 @@ const NONE: Leg = Leg {
     metres: u32::MAX,
     seconds: u32::MAX,
 };
+
+impl Leg {
+    /// Whether there is a way at all.
+    pub(crate) fn is_there(&self) -> bool {
+        self.metres != u32::MAX
+    }
+}
+
 /// The longest one: twice round the earth, and a year.
 pub(crate) const LONGEST: Leg = Leg {
     metres: 80_000_000,
@@ -126,7 +134,14 @@ impl Table {
             return None;
         }
         let leg = self.legs.get(row * self.columns + column)?;
-        (leg.metres != u32::MAX).then_some(*leg)
+        leg.is_there().then_some(*leg)
+    }
+
+    /// All ways from one point; where there is none stands one that `is_there` says no to.
+    pub(crate) fn row(&self, row: usize) -> &[Leg] {
+        let from = row.saturating_mul(self.columns);
+        let to = from.saturating_add(self.columns);
+        self.legs.get(from..to).unwrap_or(&[])
     }
 
     /// The pairs for which the provider failed to say anything, as (row, column): there may be a way. Ask for them again.

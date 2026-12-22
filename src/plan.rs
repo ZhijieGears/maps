@@ -288,13 +288,25 @@ impl Wagon {
 #[derive(Clone, Default)]
 struct Trip {
     stops: Vec<u32>,
-    /// When work begins at each at the earliest.
-    begin: Vec<i64>,
-    /// When it must have begun, so that the rest still works.
-    latest: Vec<i64>,
+    /// What is known of each of them.
+    calls: Vec<Call>,
+    /// The way from the last one to the end.
+    home: Leg,
     load: [u64; KINDS],
     metres: u64,
     cost: f64,
+}
+
+/// A stop on a trip.
+#[derive(Clone, Copy)]
+struct Call {
+    at: usize,
+    /// The way there from the one before.
+    leg: Leg,
+    /// When the car goes on at the earliest.
+    free: i64,
+    /// When work must begin, so that the rest still works.
+    latest: i64,
 }
 
 struct Work<'a> {
@@ -661,6 +673,9 @@ struct Undo {
     cost: f64,
 }
 
+/// Where an end is that does not matter.
+const NOWHERE: usize = usize::MAX;
+
 const HERE: Leg = Leg {
     metres: 0,
     seconds: 0,
@@ -855,47 +870,43 @@ impl Work<'_> {
         {
             return;
         }
-        let price = if trip.stops.is_empty() {
-            wagon.price
-        } else {
-            0.0
-        };
+        let empty = trip.stops.is_empty();
+        let price = if empty { wagon.price } else { 0.0 };
         let closing = goal.open.last().map_or(i64::MAX, |w| w.1);
+        let onward = self.table.row(goal.at);
         let (mut from, mut free) = (wagon.start, wagon.from);
-        let mut ahead = trip.stops.iter().zip(&trip.begin).zip(&trip.latest);
-        for place in 0..=trip.stops.len() {
+        let last = Call {
+            at: wagon.end.unwrap_or(NOWHERE),
+            leg: trip.home,
+            free: 0,
+            latest: wagon.to,
+        };
+        for (place, next) in trip.calls.iter().chain(std::iter::once(&last)).enumerate() {
             // From here on it is always too late.
             if free > closing {
                 return;
             }
-            let next = ahead.next().and_then(|((s, begin), latest)| {
-                Some((self.goals.get(*s as usize)?, *begin, *latest))
-            });
-            let (to, deadline) =
-                next.map_or((wagon.end, wagon.to), |(g, _, latest)| (Some(g.at), latest));
-            if self.random.next() > BLINK
-                && let Some(there) = way(self.table, from, Some(goal.at))
-                && let Some(on) = way(self.table, Some(goal.at), to)
+            let there = from.map_or(Some(HERE), |from| self.table.get(from, goal.at));
+            let on = if next.at == NOWHERE {
+                Some(HERE)
+            } else {
+                onward.get(next.at).copied().filter(Leg::is_there)
+            };
+            if let (Some(there), Some(on)) = (there, on)
+                && self.random.next() > BLINK
             {
-                let was = if trip.stops.is_empty() {
-                    HERE
-                } else {
-                    way(self.table, from, to).unwrap_or(HERE)
-                };
+                let was = if empty { HERE } else { next.leg };
                 let cost = price + wagon.cost(there) + wagon.cost(on) - wagon.cost(was);
                 if best.is_none_or(|b| cost < b.cost)
                     && let Some(begin) = goal.first(free + i64::from(there.seconds))
-                    && begin + goal.stay + i64::from(on.seconds) <= deadline
+                    && begin + goal.stay + i64::from(on.seconds) <= next.latest
                     && trip.metres + u64::from(there.metres) + u64::from(on.metres)
                         <= wagon.metres.saturating_add(u64::from(was.metres))
                 {
                     *best = Some(Spot { car, place, cost });
                 }
             }
-            let Some((goal, begin, _)) = next else {
-                return;
-            };
-            (from, free) = (Some(goal.at), begin + goal.stay);
+            (from, free) = (Some(next.at), next.free);
         }
     }
 
@@ -905,19 +916,19 @@ impl Work<'_> {
             return;
         };
         let goals = &self.goals;
-        trip.begin.clear();
-        trip.latest.clear();
+        trip.calls.clear();
+        trip.home = HERE;
         trip.load = [0; KINDS];
         trip.metres = 0;
         trip.cost = 0.0;
         if trip.stops.is_empty() {
             return;
         }
-        trip.cost = wagon.price;
         let (mut from, mut time) = (wagon.start, wagon.from);
+        let (mut metres, mut cost) = (0, wagon.price);
         let mut add = |leg: Leg| {
-            trip.metres += u64::from(leg.metres);
-            trip.cost += wagon.cost(leg);
+            metres += u64::from(leg.metres);
+            cost += wagon.cost(leg);
         };
         for goal in trip.stops.iter().filter_map(|s| goals.get(*s as usize)) {
             let leg = way(self.table, from, Some(goal.at)).unwrap_or(HERE);
@@ -925,8 +936,13 @@ impl Work<'_> {
             time += i64::from(leg.seconds);
             // It was checked before that there is such a time.
             time = goal.first(time).unwrap_or(time);
-            trip.begin.push(time);
             time += goal.stay;
+            trip.calls.push(Call {
+                at: goal.at,
+                leg,
+                free: time,
+                latest: 0,
+            });
             from = Some(goal.at);
             for (sum, load) in trip.load.iter_mut().zip(&goal.load) {
                 *sum += load;
@@ -934,14 +950,9 @@ impl Work<'_> {
         }
         let home = way(self.table, from, wagon.end).unwrap_or(HERE);
         add(home);
-        latest(
-            self.table,
-            goals,
-            &trip.stops,
-            wagon.to,
-            wagon.end,
-            &mut trip.latest,
-        );
+        trip.home = home;
+        (trip.metres, trip.cost) = (metres, cost);
+        latest(goals, trip, wagon.to);
     }
 
     /// Adds up what the plan costs and misses.
@@ -1001,24 +1012,14 @@ impl Work<'_> {
     }
 
     fn tour(&self, car: usize, trip: &Trip, wagon: &Wagon) -> Tour {
-        let goal = |stop: &u32| self.goal(*stop);
-        let last = trip.stops.last().and_then(goal);
-        let home = way(self.table, last.map(|g| g.at), wagon.end).unwrap_or(HERE);
-        let begin = trip.begin.last().copied().unwrap_or(wagon.from);
-        let done = begin + last.map_or(0, |g| g.stay) + i64::from(home.seconds);
+        let home = trip.home;
+        let free = trip.calls.last().map_or(wagon.from, |c| c.free);
+        let done = free + i64::from(home.seconds);
         // Everything as late as it can be with this end; from there on again as early as it can be.
-        let mut late = Vec::new();
-        latest(
-            self.table,
-            &self.goals,
-            &trip.stops,
-            done,
-            wagon.end,
-            &mut late,
-        );
-        let first = trip.stops.first().and_then(goal).map(|g| g.at);
-        let there = way(self.table, wagon.start, first).unwrap_or(HERE);
-        let leave = late.first().copied().unwrap_or(wagon.from) - i64::from(there.seconds);
+        let mut late = trip.clone();
+        latest(&self.goals, &mut late, done);
+        let first = late.calls.first();
+        let leave = first.map_or(wagon.from, |c| c.latest - i64::from(c.leg.seconds));
         let clock = |time: i64| u32::try_from(time).unwrap_or(u32::MAX);
         let (mut from, mut time) = (wagon.start, leave);
         let mut seconds = u64::from(home.seconds);
@@ -1088,23 +1089,15 @@ fn way(table: &Table, from: Option<usize>, to: Option<usize>) -> Option<Leg> {
     }
 }
 
-/// When work must begin at each stop at the latest, so that all is done at `done`.
-fn latest(
-    table: &Table,
-    goals: &[Goal],
-    stops: &[u32],
-    done: i64,
-    end: Option<usize>,
-    out: &mut Vec<i64>,
-) {
-    let (mut to, mut time) = (end, done);
-    out.clear();
-    for goal in stops.iter().rev().filter_map(|s| goals.get(*s as usize)) {
-        let leg = way(table, Some(goal.at), to).unwrap_or(HERE);
-        time -= i64::from(leg.seconds) + goal.stay;
-        time = goal.last(time).unwrap_or(time);
-        out.push(time);
-        to = Some(goal.at);
+/// Computes when work must begin at each stop at the latest, so that all is done at `done`.
+fn latest(goals: &[Goal], trip: &mut Trip, done: i64) {
+    let mut time = done - i64::from(trip.home.seconds);
+    for (stop, call) in trip.stops.iter().zip(&mut trip.calls).rev() {
+        if let Some(goal) = goals.get(*stop as usize) {
+            time -= goal.stay;
+            time = goal.last(time).unwrap_or(time);
+            call.latest = time;
+            time -= i64::from(call.leg.seconds);
+        }
     }
-    out.reverse();
 }
