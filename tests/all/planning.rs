@@ -231,7 +231,7 @@ fn cars_and_time_and_room() {
         to: 9_500,
     }];
     late[0].stay = 300;
-    let found = plan(&table, &late, &[home.clone()], 0).unwrap();
+    let found = plan(&table, &late, std::slice::from_ref(&home), 0).unwrap();
     let tour = &found.tours[0];
     assert_eq!(found.cost, 60.0);
     // Going out past the first place and back to it later is as good: then it is served on the way home.

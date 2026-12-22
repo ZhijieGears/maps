@@ -208,6 +208,7 @@ fn places() {
     assert_eq!(
         bad(Search {
             near: None,
+            within: 0,
             ..near.clone()
         }),
         Error::BadField("near")

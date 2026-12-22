@@ -1,4 +1,11 @@
-//! Addresses to positions, places nearby, distances and times, and the best order of stops.
+#![cfg_attr(
+    all(feature = "amap", feature = "google", feature = "osm"),
+    doc = include_str!("../README.md")
+)]
+#![cfg_attr(
+    not(all(feature = "amap", feature = "google", feature = "osm")),
+    doc = "Addresses to positions, places nearby, distances and times, and the best order of stops."
+)]
 
 #[cfg(feature = "amap")]
 mod amap;

@@ -1,5 +1,8 @@
-use http::{Request, Response};
+#[cfg(feature = "google")]
+use http::Request;
+use http::Response;
 use maps::{Answer, Provider, Way, Why};
+#[cfg(feature = "google")]
 use serde_json::Value;
 
 pub fn answer(body: impl AsRef<[u8]>) -> Response<Vec<u8>> {
@@ -32,6 +35,7 @@ pub fn unknown<T: std::fmt::Debug>(answer: Answer<T>) -> String {
     }
 }
 
+#[cfg(feature = "google")]
 pub fn body(request: &Request<Vec<u8>>) -> Value {
     serde_json::from_slice(request.body()).unwrap()
 }
