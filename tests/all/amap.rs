@@ -30,6 +30,16 @@ const POIS: &str = r#"{"count":"2","infocode":"10000","pois":[{"parent":"","addr
 const DRIVE: &str = r#"{"status":"1","info":"OK","infocode":"10000","count":"2","route":{"origin":"116.434307,39.90909","destination":"116.434446,39.90816","taxi_cost":"14","paths":[{"distance":"1033","restriction":"0","cost":{"duration":"273","tolls":"5.5","toll_distance":"300","traffic_lights":"2"},"steps":[{"instruction":"向东","step_distance":"40","polyline":"116.434312,39.909053;116.43425,39.909053"},{"step_distance":"900","polyline":"116.43425,39.909053;116.434446,39.90816"}]},{"distance":"2000","cost":{"duration":"400","tolls":"0"},"steps":[]}]}}"#;
 const DISTANCE: &str = r#"{"status":"1","info":"OK","infocode":"10000","results":[{"origin_id":"1","dest_id":"1","distance":"261278","duration":"14280"},{"origin_id":"2","dest_id":"1","distance":"0","duration":"0","info":"NO_ROADS","code":"1"},{"origin_id":"3","dest_id":"1","info":"未知错误"}]}"#;
 
+#[test]
+fn keys_are_not_shown() {
+    let keys = AmapKeys {
+        key: "0123456789abcdef".into(),
+        secret: "fedcba9876543210".into(),
+    };
+    assert_eq!(format!("{keys:?}"), "AmapKeys { .. }");
+    assert_eq!(format!("{:?}", amap()), "Amap");
+}
+
 fn query(uri: &http::Uri) -> Vec<&str> {
     uri.query().unwrap().split('&').collect()
 }

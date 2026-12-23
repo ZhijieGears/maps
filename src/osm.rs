@@ -38,7 +38,7 @@ pub struct OsmServers {
     pub walk: String,
     /// How many metres a point may be from the nearest road: farther ones have no way. OSRM itself goes to the nearest road however far it is, even from the middle of the sea. 0 is its own way.
     pub reach: u32,
-    /// What your program is called, for the header `user-agent`; empty is `maps/0.1.0`.
+    /// What your program is called, for the header `user-agent`; empty is `maps/0.1.1`.
     pub agent: String,
 }
 

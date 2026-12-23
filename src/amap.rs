@@ -24,12 +24,18 @@ const PAGE: usize = 25;
 const FROM: usize = 100;
 
 /// What Amap knows you by.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct AmapKeys {
     /// The key for its web service (Web服务).
     pub key: String,
     /// The private key, if you have switched on the digital signature; else empty.
     pub secret: String,
+}
+
+impl std::fmt::Debug for AmapKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AmapKeys").finish_non_exhaustive()
+    }
 }
 
 /// Amap: China.

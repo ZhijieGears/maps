@@ -26,10 +26,16 @@ const SIDE: usize = 25;
 const KINDS: usize = 50;
 
 /// What Google knows you by.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct GoogleKeys {
     /// The API key: for the Geocoding API, the Places API (New) and the Routes API.
     pub key: String,
+}
+
+impl std::fmt::Debug for GoogleKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GoogleKeys").finish_non_exhaustive()
+    }
 }
 
 /// Google Maps: worldwide.

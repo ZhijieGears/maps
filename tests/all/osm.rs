@@ -48,7 +48,10 @@ fn addresses() {
         request.uri(),
         "http://127.0.0.1:8080/search?q=20%20rue%20Grimaldi%2C%20Monaco&countrycodes=mc&limit=10&format=jsonv2&addressdetails=1&accept-language=fr"
     );
-    assert_eq!(request.headers()["user-agent"], "maps/0.1.0");
+    assert_eq!(
+        request.headers()["user-agent"],
+        concat!("maps/", env!("CARGO_PKG_VERSION"))
+    );
     let found = done(osm().located(&ask, &answer(format!("[{STREET},{SHOP}]"))));
     // The house is not on the map: only its street.
     assert_eq!(

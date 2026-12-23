@@ -29,6 +29,18 @@ fn header<'a>(request: &'a http::Request<Vec<u8>>, name: &str) -> &'a str {
 }
 
 #[test]
+fn keys_are_not_shown() {
+    let keys = GoogleKeys {
+        key: "a-key".into(),
+    };
+    assert_eq!(format!("{keys:?}"), "GoogleKeys { .. }");
+    assert_eq!(format!("{:?}", google()), "Google");
+    let request = google().describe(at(1.0, 2.0), "en").unwrap();
+    assert_eq!(header(&request, "x-goog-api-key"), "a-key");
+    assert!(!format!("{request:?}").contains("a-key"));
+}
+
+#[test]
 fn addresses() {
     let ask = Address {
         text: "1600 Amphitheatre Parkway, Mountain View/CA".into(),

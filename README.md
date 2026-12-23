@@ -13,11 +13,11 @@ What it does **not** do: send, repeat or store anything; show a map; public tran
 
 ```toml
 [dependencies]
-maps = { git = "https://github.com/ZhijieGears/maps", tag = "v0.1.0", features = ["google"] }
+maps = { git = "https://github.com/ZhijieGears/maps", tag = "v0.1.1", features = ["google"] }
 http = "1.6" # requests and answers, only with a provider
 ```
 
-All positions are `Point { lat, lon }` in degrees of GPS (WGS 84), whatever the provider counts in; metres and seconds are whole numbers (`u32`), money is `Money { amount: i64, currency }` in the smallest unit. All types are `Clone` and `Debug`; what you fill in has a `Default`. `Error` is `Copy` and a `std::error::Error`.
+All positions are `Point { lat, lon }` in degrees of GPS (WGS 84), whatever the provider counts in; metres and seconds are whole numbers (`u32`), money is `Money { amount: i64, currency }` in the smallest unit. All types are `Clone` and `Debug`, which shows no key; what you fill in has a `Default`. `Error` is `Copy` and a `std::error::Error`.
 
 ## Tours
 
